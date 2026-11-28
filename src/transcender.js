@@ -17,8 +17,10 @@
  *                            pontas muito luminosa (a estrela do Big Bang no meio), a pupila é uma
  *                            estrela de 4 pontas e raios compridos saem do olho
  *  11,5 – 14,6  estrela      a câmera gira um pouco em volta; pela pupila oca se vê outro espaço
- *  14,6 – 18,0  entrar       a câmera voa para dentro da pupila (a poeira passa por ela), atravessa
- *                            e continua no espaço vazio, freando
+ *  14,6 – 17,0  entrar       a câmera se aproxima da pupila, freando: a estrela de 4 pontas cresce
+ *                            por igual até tomar a tela
+ *  17,0 – 19,6  atravessar   já do outro lado, a câmera voa pelo espaço vazio (acelera passando
+ *                            pelas estrelas e depois freia)
  *  depois       vazio        espaço vazio com estrelas, a câmera ainda deslizando bem devagar;
  *                            dispara o evento `olho:fim`
  */
@@ -51,8 +53,9 @@ const T = {
   luz: [8.0, 10.4],
   abrir: [10.4, 11.4],
   estrela: [11.5, 14.6],
-  mergulho: [14.6, 18.0],
-  total: 18.0,
+  mergulho: [14.6, 17.0],
+  atravessar: [17.0, 19.6],
+  total: 19.6,
 };
 
 // curvas suaves
@@ -204,7 +207,7 @@ class Faiscas {
           // saem com força e vão freando
           float d = aVel * (1.0 - exp(-2.6 * uIdade)) / 2.6;
           vec2 dir = vec2(cos(aDir), sin(aDir) * 0.8);
-          pos = vec3(uCentro + dir * d * uLargura, 0.6 + aSem * 2.0);
+          pos = vec3(uCentro + dir * d * uLargura, 0.3 + aSem * 0.4);
           cor = aCor;
           tam = aTam * (1.0 - 0.6 * clamp(uIdade / 2.0, 0.0, 1.0));
           alfa = uOpac * exp(-uIdade * (1.1 + aSem)) * (0.7 + 0.3 * sin(uT * 20.0 + aSem * 40.0));
@@ -229,24 +232,34 @@ class Faiscas {
 
 /** O espaço vazio (outra cena): estrelas em várias distâncias, do outro lado da pupila. */
 class EspacoVazio {
-  constructor() {
+  constructor(tex) {
     this.cena = new THREE.Scene();
+    // uma nebulosa bem fraca e distante (o vazio não fica totalmente preto)
+    [
+      ['#3b0764', [-500, 160, -1500], 1500, 0.22],
+      ['#1e1b4b', [600, -220, -1700], 1700, 0.25],
+      ['#4c1d95', [100, 380, -1900], 1300, 0.14],
+    ].forEach(([cor, p, tam, op], i) => {
+      const b = sprite(tex.nuvens[i % tex.nuvens.length], cor, tam, op);
+      b.position.set(...p);
+      this.cena.add(b);
+    });
     const rnd = criarRng(737);
-    const n = 3600;
+    const n = 5200;
     const pos = new Float32Array(n * 3);
     const aCor = new Float32Array(n * 3);
     const aTam = new Float32Array(n);
     const aSem = new Float32Array(n);
     const cores = ['#ffffff', '#f3e8ff', '#e0e7ff', '#ddd6fe', '#c7d2fe', '#f5d0fe'].map((h) => new THREE.Color(h));
     for (let i = 0; i < n; i++) {
-      const perto = i < 700; // um pouco de poeira bem perto (para sentir o movimento)
+      const perto = i < 1000; // um pouco de poeira bem perto (para sentir o movimento)
       const z = perto ? -20 - rnd() * 240 : -60 - rnd() * 1300;
       const espalha = perto ? 140 : 160 + Math.abs(z) * 0.55;
       pos.set([(rnd() - 0.5) * 2 * espalha, (rnd() - 0.5) * 2 * espalha * 0.62, z], i * 3);
       const c = cores[Math.floor(rnd() * cores.length)];
-      const b = (perto ? 0.35 : 0.5) + rnd() * 0.7;
+      const b = (perto ? 0.6 : 0.9) + rnd() * 0.9;
       aCor.set([c.r * b, c.g * b, c.b * b], i * 3);
-      aTam[i] = perto ? 0.06 + rnd() * 0.16 : (0.15 + Math.abs(z) * 0.0024) * (0.5 + Math.pow(rnd(), 3) * 1.6);
+      aTam[i] = perto ? 0.08 + rnd() * 0.2 : (0.2 + Math.abs(z) * 0.0032) * (0.6 + Math.pow(rnd(), 3) * 1.8);
       aSem[i] = rnd();
     }
     this.u = { uT: { value: 0 } };
@@ -368,7 +381,7 @@ export class Transcendencia {
     this.energia = new Energia(cena);
     this.poeira = new Poeira(cena);
     this.faiscas = new Faiscas(cena);
-    this.vazio3d = new EspacoVazio();
+    this.vazio3d = new EspacoVazio(tex);
     this.alvoVazio = new THREE.WebGLRenderTarget(2, 2, { type: THREE.HalfFloatType });
 
     // a estrela do Big Bang, no meio da íris transformada (desenhada depois dos olhos)
@@ -551,21 +564,25 @@ export class Transcendencia {
         2 * entre(11.6, 14.6, s)
       );
     }
-    // o mergulho: acelera, atravessa a pupila (no plano dos olhos, z = 0) e freia do outro lado
-    const u = clamp((s - T.mergulho[0]) / (T.mergulho[1] - T.mergulho[0]));
-    const z = 45 - 160 * easeInOutCubic(u);
-    return z - 1.4 * Math.max(0, s - T.mergulho[1]); // depois, continua deslizando bem devagar
+    if (s < T.mergulho[1]) {
+      // aproxima da pupila freando (em escala: a estrela de 4 pontas cresce por igual)
+      const u = (s - T.mergulho[0]) / (T.mergulho[1] - T.mergulho[0]);
+      return 45 * Math.exp(Math.log(1.4 / 45) * u * u * (3 - 2 * u));
+    }
+    // do outro lado: voa pelo espaço vazio (acelera e freia) e depois continua bem devagar
+    const v = clamp((s - T.atravessar[0]) / (T.atravessar[1] - T.atravessar[0]));
+    return 1.4 - 150 * suave(v) - 1.2 * Math.max(0, s - T.atravessar[1]);
   }
 
   _camera(s, t, cx, cy) {
     const z = this._distancia(s);
-    const u = clamp((s - T.mergulho[0]) / (T.mergulho[1] - T.mergulho[0]));
+    const v = clamp((s - T.atravessar[0]) / (T.atravessar[1] - T.atravessar[0]));
     // um pouco de giro em volta do olho (mais quando ele está transformado); some no mergulho
     const giro = 1 - entre(T.mergulho[0], T.mergulho[0] + 0.9, s);
     const transformado = janela(s, 11.0, 12.2, 14.0, 15.0);
     const yaw = (0.03 * Math.sin(s * 0.4) + 0.07 * transformado * Math.sin((s - 11) * 0.7)) * giro;
     const pitch = (0.02 * Math.sin(s * 0.31 + 1) + 0.045 * transformado * Math.cos((s - 11) * 0.55)) * giro;
-    const d = Math.max(z, 5);
+    const d = Math.max(z, 1);
     // a tela treme junto (crescendo e luz)
     const forca = 0.32 * entre(2.6, 6.0, s) ** 2 * (1 - entre(6.2, 6.9, s)) + 0.1 * entre(9.4, 10.4, s) * (1 - entre(10.4, 10.9, s));
     tremor(t + 7.3, forca, this._a, 15);
@@ -574,8 +591,8 @@ export class Transcendencia {
     this._b.set(cx - this.camera.position.x, cy - this.camera.position.y, -Math.max(z, 1));
     this._b.normalize().lerp(this._a.set(0, 0, -1), entre(T.mergulho[0] + 0.4, T.mergulho[0] + 1.2, s)).normalize();
     this.camera.lookAt(this._b.multiplyScalar(60).add(this.camera.position));
-    // no meio do mergulho a lente abre (sensação de velocidade)
-    this.camera.fov = this.fovBase + 16 * janela(u, 0.08, 0.42, 0.55, 0.95) + 4 * entre(0.6, 1, u);
+    // voando pelo espaço vazio a lente abre (sensação de velocidade)
+    this.camera.fov = this.fovBase + 14 * janela(v, 0.1, 0.45, 0.6, 1.0) + 3 * entre(0.6, 1, v);
     this.camera.updateProjectionMatrix();
     return z;
   }
@@ -671,7 +688,7 @@ export class Transcendencia {
     const feixe = Math.pow(entre(...T.luz, s), 1.3) * (1 - entre(10.45, 11.0, s));
     const fLuz = entre(...T.luz, s);
     const yFresta = cy - M.meiaAltura * 0.3 * escala * (1 - abertura);
-    this.feixe.position.set(cx, yFresta, 1);
+    this.feixe.position.set(cx, yFresta, 0.2);
     this.feixe.scale.set(largura * (0.8 + 1.6 * fLuz), escala * (0.9 + 1.2 * fLuz), 1);
     this.feixe.material.opacity = feixe;
     this.feixeFino.position.copy(this.feixe.position);
@@ -691,12 +708,12 @@ export class Transcendencia {
     const idade = s - 10.45;
     const onda = clamp(idade / 1.2);
     this.onda.visible = idade > 0 && idade < 1.3;
-    this.onda.position.set(cx, cy, 1.5);
+    this.onda.position.set(cx, cy, 0.25);
     this.onda.scale.setScalar(largura * (0.3 + 2.4 * easeOutCubic(onda)));
     this.onda.material.opacity = 0.75 * (1 - onda) ** 1.5;
     const onda2 = clamp((idade - 0.12) / 1.5);
     this.onda2.visible = idade > 0.12 && idade < 1.7;
-    this.onda2.position.set(cx, cy, 1.4);
+    this.onda2.position.set(cx, cy, 0.24);
     this.onda2.scale.setScalar(largura * (0.4 + 3.4 * easeOutCubic(onda2)));
     this.onda2.material.opacity = 0.45 * (1 - onda2) ** 1.5;
     this.faiscas.atualizar(t, idade, this._v.set(cx, cy), largura);
@@ -721,19 +738,19 @@ export class Transcendencia {
     const cresce = clamp((s - 10.45) / 0.85);
     const raioEstrela = M.irisEstrela.raio * escala * (0.35 + 0.65 * passaUmPouco(cresce));
     this.irisEstrela.visible = mostrar;
-    this.irisEstrela.position.copy(estrelaPos).setZ(1.3);
+    this.irisEstrela.position.copy(estrelaPos).setZ(0.18);
     this.irisEstrela.scale.setScalar(Math.max(0.001, raioEstrela * 2.5));
     this.uIrisEstrela.uT.value = t;
     this.uIrisEstrela.uGiro.value = 0.25 + t * 0.12;
     this.uIrisEstrela.uForca.value = apareceu * (0.92 + 0.08 * Math.sin(t * 4.3));
-    this.nucleoForte.position.copy(estrelaPos).setZ(1.2);
+    this.nucleoForte.position.copy(estrelaPos).setZ(0.15);
     this.nucleoForte.scale.setScalar(raioIris * 1.5 * pulsoEstrela);
     this.nucleoForte.material.opacity = mostrar ? 0.85 * apareceu : 0;
-    this.auraForte.position.copy(estrelaPos).setZ(1.1);
+    this.auraForte.position.copy(estrelaPos).setZ(0.12);
     this.auraForte.scale.setScalar(raioIris * 3.2);
     this.auraForte.material.opacity = mostrar ? 0.22 * apareceu : 0;
     this.lancas.visible = mostrar;
-    this.lancas.position.set(cx, cy, 0.5);
+    this.lancas.position.set(cx, cy, 0.1);
     this.lancas.scale.setScalar(largura * 6);
     this.uLancas.uT.value = t;
     this.uLancas.uCresce.value = easeOutCubic(clamp((s - 10.5) / 0.9));
@@ -754,7 +771,8 @@ export class Transcendencia {
     pt.uForca.value = entre(10.6, 11.2, s);
     pt.uPx.value = 1.5 / Math.max(1, innerHeight);
     // a estrela da pupila já cobre a tela inteira (ou a câmera passou do plano dos olhos)
-    if (!this.dentro && (z < 2 || pt.uEstrelaR.value > 2.2)) this.dentro = true;
+    // (a estrela tem lados côncavos: só cobre os cantos da tela quando o raio passa de ~3 alturas)
+    if (!this.dentro && (z < 1.5 || pt.uEstrelaR.value > 3.2)) this.dentro = true;
     pt.uTudo.value = this.dentro ? 1 : 0;
     if (pt.uForca.value > 0 || this.dentro) {
       pt.uForca.value = this.dentro ? 1 : pt.uForca.value;
